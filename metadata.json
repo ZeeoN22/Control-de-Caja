@@ -1,0 +1,6 @@
+{
+  "name": "Control Caja — Movimientos Internos",
+  "description": "WebApp ágil sin login para operar el control diario de Efectivo y Mercado Pago (desde PDF) vinculado a Google Sheets mediante Google Apps Script.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
