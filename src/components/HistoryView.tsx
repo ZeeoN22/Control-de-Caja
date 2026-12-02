@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import type { ClosureRecord } from '../types/treasury';
 import { formatCurrency, formatPlain2 } from '../utils/format';
+import { HistoryBalanceChart } from './HistoryBalanceChart';
 
 interface HistoryViewProps {
   history: ClosureRecord[];
@@ -136,6 +137,8 @@ export function HistoryView({ history, onGoToDaily }: HistoryViewProps) {
           )}
         </div>
       </section>
+
+      {filtered.length > 0 && <HistoryBalanceChart records={filtered} />}
 
       <section className="bg-white dark:bg-[#0c1936] border border-[#cbd5e1] dark:border-[#1f325c] rounded-xl overflow-hidden">
         {filtered.length === 0 ? (
