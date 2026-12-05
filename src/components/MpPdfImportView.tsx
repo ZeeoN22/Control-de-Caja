@@ -6,6 +6,7 @@ import {
   FileUp,
   HardDrive,
   RotateCcw,
+  Smartphone,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -287,6 +288,19 @@ export function MpPdfImportView({
 
   return (
     <div className="space-y-6">
+      <input
+        id="mp-pdf-device-input"
+        ref={fileInputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void handleFile(file);
+          e.target.value = '';
+        }}
+        className="sr-only"
+      />
+
       <section className="bg-white dark:bg-[#0c1936] border border-[#cbd5e1] dark:border-[#1f325c] border-t-2 border-t-[#c9971c] dark:border-t-[#d4a22a] rounded-xl p-5 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="space-y-1">
@@ -304,11 +318,20 @@ export function MpPdfImportView({
 
           {!preview && (
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <label
+                htmlFor="mp-pdf-device-input"
+                className={`inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[44px] sm:min-h-[40px] text-xs font-semibold text-white bg-[#081b4b] hover:bg-[#0d286b] dark:bg-[#13244a] dark:hover:bg-[#193061] dark:border dark:border-[#d4a22a] rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                  isParsing ? 'opacity-60 pointer-events-none' : ''
+                }`}
+              >
+                <Smartphone className="w-4 h-4 text-[#e6b84d]" />
+                <span>{isParsing ? 'Leyendo PDF...' : 'Subir PDF desde celular'}</span>
+              </label>
               {onOpenDriveTab && (
                 <button
                   type="button"
                   onClick={onOpenDriveTab}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-medium text-[#081b4b] dark:text-slate-100 bg-white dark:bg-[#122142] border border-slate-300 dark:border-[#283f72] hover:bg-slate-50 dark:hover:bg-[#182c56] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] sm:min-h-[40px] text-xs font-medium text-[#081b4b] dark:text-slate-100 bg-white dark:bg-[#122142] border border-slate-300 dark:border-[#283f72] hover:bg-slate-50 dark:hover:bg-[#182c56] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <HardDrive className="w-3.5 h-3.5 text-[#9e7310] dark:text-[#e6b84d]" />
                   <span>Elegir PDF desde Drive</span>
@@ -317,7 +340,7 @@ export function MpPdfImportView({
               <button
                 type="button"
                 onClick={handleLoadSample}
-                className="px-3.5 py-2 min-h-[40px] text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#122142] border border-slate-300 dark:border-[#283f72] hover:bg-slate-50 dark:hover:bg-[#182c56] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                className="px-3.5 py-2 min-h-[44px] sm:min-h-[40px] text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#122142] border border-slate-300 dark:border-[#283f72] hover:bg-slate-50 dark:hover:bg-[#182c56] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
               >
                 Cargar PDF de ejemplo
               </button>
@@ -344,23 +367,12 @@ export function MpPdfImportView({
                 fileInputRef.current?.click();
               }
             }}
-            className={`border-2 border-dashed rounded-xl p-10 text-center transition-colors cursor-pointer ${
+            className={`border-2 border-dashed rounded-xl p-8 sm:p-10 text-center transition-colors cursor-pointer ${
               isDragging
                 ? 'border-[#c9971c] dark:border-[#d4a22a] bg-amber-50/40 dark:bg-[#13244a]'
                 : 'border-slate-300 dark:border-[#283f72] hover:border-[#c9971c] dark:hover:border-[#d4a22a] bg-[#f4f7fc] dark:bg-[#0f1f42]'
             }`}
           >
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="application/pdf,.pdf"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) void handleFile(file);
-                e.target.value = '';
-              }}
-              className="hidden"
-            />
             <div className="w-12 h-12 rounded-xl bg-[#fef9ec] dark:bg-[#13244a] border border-[#c9971c] dark:border-[#d4a22a] text-[#9e7310] dark:text-[#e6b84d] flex items-center justify-center mx-auto mb-4">
               <FileUp className="w-6 h-6" />
             </div>
@@ -373,6 +385,18 @@ export function MpPdfImportView({
               Lectura local en tu navegador. Extrae Saldo Inicial, Entradas, Salidas,
               Saldo Final y detalle de movimientos sin guardar hasta que confirmes.
             </p>
+            <div className="mt-5 flex justify-center">
+              <label
+                htmlFor="mp-pdf-device-input"
+                onClick={(e) => e.stopPropagation()}
+                className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] text-sm font-semibold text-white bg-[#081b4b] hover:bg-[#0d286b] dark:bg-[#13244a] dark:hover:bg-[#193061] dark:border dark:border-[#d4a22a] rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                  isParsing ? 'opacity-60 pointer-events-none' : ''
+                }`}
+              >
+                <Smartphone className="w-4 h-4 text-[#e6b84d]" />
+                <span>{isParsing ? 'Leyendo archivo...' : 'Seleccionar PDF del celular o PC'}</span>
+              </label>
+            </div>
           </div>
 
           {parseError && (
