@@ -765,6 +765,32 @@ function writeNewDayInternal(payload) {
   return readFullStateInternal();
 }
 
+function writeDeleteClosureInternal(closureId) {
+  var targetId = String(closureId || '').trim();
+  if (!targetId) throw new Error('ID de cierre inválido.');
+  var ss = ensureAllSheets();
+  var shHist = ss.getSheetByName(SHEET_HISTORIAL);
+  var lastRow = shHist.getLastRow();
+  if (lastRow <= 1) {
+    throw new Error('No hay cierres cargados en Historial_Cierres.');
+  }
+  var idCol = shHist.getRange(2, 1, lastRow - 1, 1).getDisplayValues();
+  var rowToDelete = -1;
+  for (var i = idCol.length - 1; i >= 0; i--) {
+    if (String(idCol[i][0] || '').trim() === targetId) {
+      rowToDelete = i + 2;
+      break;
+    }
+  }
+  if (rowToDelete === -1) {
+    throw new Error('No se encontró el cierre ' + targetId + ' en Historial_Cierres.');
+  }
+  shHist.deleteRow(rowToDelete);
+  SpreadsheetApp.flush();
+  _clearCache();
+  return readFullStateInternal();
+}
+
 /* ============================================================================
  * GOOGLE DRIVE: CARPETA DE RESPALDOS Y LECTURA DE PDFS DE MERCADO PAGO
  * ========================================================================== */
@@ -923,6 +949,12 @@ function apiStartNewDay(payload) {
   });
 }
 
+function apiDeleteClosure(closureId) {
+  return withScriptLock(function() {
+    return writeDeleteClosureInternal(closureId);
+  });
+}
+
 /* ============================================================================
  * WEB APP ENTRYPOINTS (HtmlService + API JSON compatible con Netlify)
  * ========================================================================== */
@@ -985,6 +1017,9 @@ function doPost(e) {
     }
     if (action === 'newDay') {
       return jsonResponse({ ok: true, data: apiStartNewDay(payload) });
+    }
+    if (action === 'deleteClosure') {
+      return jsonResponse({ ok: true, data: apiDeleteClosure(payload.id || payload.closureId) });
     }
     return jsonResponse({ ok: false, error: 'Acción no reconocida: ' + action });
   } catch (err) {

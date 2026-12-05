@@ -702,6 +702,33 @@
       white-space: nowrap;
       border: 0;
     }
+    .date-del-cell {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .btn-x-del {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      border: 1px solid var(--red-bd);
+      background: var(--red-bg);
+      color: var(--red);
+      font-size: 15px;
+      font-weight: 700;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      padding: 0;
+    }
+    .btn-x-del:hover:not(:disabled) {
+      filter: brightness(0.95);
+      border-color: var(--red);
+    }
+    .btn-x-del:disabled { opacity: 0.45; cursor: not-allowed; }
     .empty-state { padding: 28px 16px; text-align: center; color: var(--text-soft); font-size: 13px; }
     .scroll-box { max-height: 310px; overflow-y: auto; }
     .flex-wrap { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -792,6 +819,7 @@
         histStatus: 'todos',
         feedback: null,
         modal: null,
+        pendingDeleteClosure: null,
         nextDateInput: '',
         pdfPreview: null,
         pdfRawBase64: '',
@@ -1055,6 +1083,18 @@
         if (method === 'apiStartNewDay') {
           var np = args[0] || {};
           st.daily = createEmptyDaily(np.newDate, np.carryEfectivoInicial, np.carryMpInicial);
+          st.source = 'local';
+          onOk(writeLocalFallback(st));
+          return;
+        }
+        if (method === 'apiDeleteClosure') {
+          var delId = String(args[0] || '').trim();
+          var nextHist = [];
+          var oldHist = st.history || [];
+          for (var di = 0; di < oldHist.length; di++) {
+            if (oldHist[di].id !== delId) nextHist.push(oldHist[di]);
+          }
+          st.history = nextHist;
           st.source = 'local';
           onOk(writeLocalFallback(st));
           return;
@@ -1721,6 +1761,28 @@
         });
       }
 
+      function confirmDeleteClosureNow() {
+        var rec = STATE.pendingDeleteClosure;
+        if (!rec || !rec.id) return;
+        var delFecha = rec.fecha || rec.id;
+        STATE.busy = true;
+        STATE.modal = null;
+        STATE.pendingDeleteClosure = null;
+        renderModal();
+        updateNavUI();
+        runGas('apiDeleteClosure', [rec.id], function(res) {
+          STATE.busy = false;
+          applyServerState(res);
+          updateNavUI();
+          renderCurrentView();
+          setFeedback('success', 'Cierre del ' + delFecha + ' eliminado de Historial_Cierres.');
+        }, function(err) {
+          STATE.busy = false;
+          updateNavUI();
+          setFeedback('error', err);
+        });
+      }
+
       function confirmMpImportNow() {
         if (!STATE.pdfPreview) return;
         STATE.busy = true;
@@ -2246,7 +2308,10 @@
             var bCls = r.estadoArqueo === 'Cuadrado OK' ? 'badge badge-ok' : (r.estadoArqueo === 'Faltante' ? 'badge badge-err' : 'badge badge-warn');
             var dCls = r.desvioEfectivo < 0 ? 'neg' : (r.desvioEfectivo > 0 ? 'warn' : 'pos');
             html += '<tr>';
-            html += '<td><div class="mono" style="font-weight:700">' + esc(r.fecha) + '</div><div class="muted mono" style="font-size:10px">' + esc(r.id) + '</div></td>';
+            html += '<td><div class="date-del-cell">';
+            html += '<button type="button" class="btn-x-del" title="Eliminar cierre del ' + esc(r.fecha) + '" aria-label="Eliminar cierre del ' + esc(r.fecha) + '" onclick="openDeleteClosureModal(\'' + esc(r.id) + '\')"' + (STATE.busy ? ' disabled' : '') + '>&times;</button>';
+            html += '<div><div class="mono" style="font-weight:700">' + esc(r.fecha) + '</div><div class="muted mono" style="font-size:10px">' + esc(r.id) + '</div></div>';
+            html += '</div></td>';
             html += '<td class="num mono">' + esc(fmtMoney(r.efectivoInicial)) + '</td>';
             html += '<td class="num mono">' + esc(fmtMoney(r.ventasEfectivo)) + '</td>';
             html += '<td class="num mono neg">' + esc(fmtMoney(r.totalGastosEfectivo)) + '</td>';
@@ -2264,7 +2329,7 @@
       }
 
       /* ======================================================================
-       * MODALES (GUARDAR CIERRE / NUEVO DÍA)
+       * MODALES (GUARDAR CIERRE / NUEVO DÍA / ELIMINAR CIERRE)
        * ==================================================================== */
 
       function renderModal() {
@@ -2310,6 +2375,20 @@
           html += '<button type="button" class="btn" onclick="closeModal()">Cancelar</button>';
           html += '<button type="button" class="btn btn-primary" onclick="confirmNewDayNow()">Iniciar Nuevo D&iacute;a</button>';
           html += '</div>';
+        } else if (STATE.modal === 'delete_closure' && STATE.pendingDeleteClosure) {
+          var delRec = STATE.pendingDeleteClosure;
+          html += '<div><div class="eyebrow">Eliminar del Historial</div><h3 class="h2">&iquest;Eliminar cierre del ' + esc(delRec.fecha) + '?</h3></div>';
+          html += '<div class="banner error">Esta acci&oacute;n borra la fila correspondiente de la pesta&ntilde;a Historial_Cierres en Google Sheets y no se puede deshacer.</div>';
+          html += '<div class="summary-box">';
+          html += '<div class="summary-row"><span>ID Cierre:</span><strong class="mono">' + esc(delRec.id) + '</strong></div>';
+          html += '<div class="summary-row"><span>Efectivo Real:</span><strong class="mono">' + esc(fmtMoney(delRec.efectivoReal)) + '</strong></div>';
+          html += '<div class="summary-row"><span>Mercado Pago Final:</span><strong class="mono">' + esc(fmtMoney(delRec.mpSaldoFinal)) + '</strong></div>';
+          html += '<div class="summary-row" style="border-top:1px solid var(--border);padding-top:6px"><span>Total Consolidado:</span><strong class="mono" style="color:var(--gold-dark)">' + esc(fmtMoney(delRec.totalConsolidado)) + '</strong></div>';
+          html += '</div>';
+          html += '<div class="modal-actions">';
+          html += '<button type="button" class="btn" onclick="closeModal()">Cancelar</button>';
+          html += '<button type="button" class="btn btn-danger" onclick="confirmDeleteClosureNow()">Eliminar Cierre</button>';
+          html += '</div>';
         }
 
         html += '</div></div>';
@@ -2337,6 +2416,7 @@
       window.saveCashNow = saveCashNow;
       window.confirmClosureNow = confirmClosureNow;
       window.confirmNewDayNow = confirmNewDayNow;
+      window.confirmDeleteClosureNow = confirmDeleteClosureNow;
       window.confirmMpImportNow = confirmMpImportNow;
       window.loadDrivePdfs = loadDrivePdfs;
       window.importPdfFromDrive = importPdfFromDrive;
@@ -2348,8 +2428,20 @@
         STATE.modal = kind;
         renderModal();
       };
+      window.openDeleteClosureModal = function(closureId) {
+        var list = STATE.history || [];
+        var found = null;
+        for (var i = 0; i < list.length; i++) {
+          if (list[i].id === closureId) { found = list[i]; break; }
+        }
+        if (!found) return;
+        STATE.pendingDeleteClosure = found;
+        STATE.modal = 'delete_closure';
+        renderModal();
+      };
       window.closeModal = function() {
         STATE.modal = null;
+        STATE.pendingDeleteClosure = null;
         renderModal();
       };
       window.onNextDateInput = function(val) {
