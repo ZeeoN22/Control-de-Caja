@@ -5,6 +5,7 @@ import {
   Download,
   Search,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import type { ClosureRecord } from '../types/treasury';
 import { formatCurrency, formatPlain2 } from '../utils/format';
@@ -12,14 +13,22 @@ import { HistoryBalanceChart } from './HistoryBalanceChart';
 
 interface HistoryViewProps {
   history: ClosureRecord[];
+  isBusy?: boolean;
+  onDeleteClosure?: (closure: ClosureRecord) => Promise<void>;
   onGoToDaily: () => void;
 }
 
-export function HistoryView({ history, onGoToDaily }: HistoryViewProps) {
+export function HistoryView({
+  history,
+  isBusy = false,
+  onDeleteClosure,
+  onGoToDaily,
+}: HistoryViewProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<
     'todos' | 'Cuadrado OK' | 'Faltante' | 'Sobrante'
   >('todos');
+  const [pendingDelete, setPendingDelete] = useState<ClosureRecord | null>(null);
 
   const filtered = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -221,11 +230,27 @@ export function HistoryView({ history, onGoToDaily }: HistoryViewProps) {
                       className="hover:bg-slate-50/80 dark:hover:bg-[#112246]/70 transition-colors"
                     >
                       <td className="py-3 px-4 whitespace-nowrap">
-                        <div className="font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
-                          {row.fecha}
-                        </div>
-                        <div className="text-[11px] font-mono text-slate-400 dark:text-slate-400">
-                          {row.id}
+                        <div className="flex items-center gap-2.5">
+                          {onDeleteClosure && (
+                            <button
+                              type="button"
+                              onClick={() => setPendingDelete(row)}
+                              disabled={isBusy}
+                              title={`Eliminar cierre del ${row.fecha}`}
+                              aria-label={`Eliminar cierre del ${row.fecha}`}
+                              className="inline-flex items-center justify-center w-6 h-6 rounded-md border border-red-200 dark:border-red-700/60 bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/60 disabled:opacity-40 transition-colors cursor-pointer shrink-0"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <div>
+                            <div className="font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
+                              {row.fecha}
+                            </div>
+                            <div className="text-[11px] font-mono text-slate-400 dark:text-slate-400">
+                              {row.id}
+                            </div>
+                          </div>
                         </div>
                       </td>
                       <td className="py-3 px-3 font-mono tabular-nums text-right text-slate-700 dark:text-slate-200 whitespace-nowrap">
@@ -273,6 +298,74 @@ export function HistoryView({ history, onGoToDaily }: HistoryViewProps) {
           </div>
         )}
       </section>
+
+      {pendingDelete && onDeleteClosure && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-delete-closure-title"
+          className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-black/70 flex items-center justify-center p-4"
+        >
+          <div className="bg-white dark:bg-[#0c1936] border border-slate-200 dark:border-[#243a6b] border-t-2 border-t-[#c9971c] dark:border-t-[#d4a22a] rounded-xl max-w-md w-full p-6 space-y-4">
+            <div>
+              <p className="text-[11px] font-semibold tracking-wider uppercase text-red-700 dark:text-red-400">
+                Eliminar del historial
+              </p>
+              <h3
+                id="modal-delete-closure-title"
+                className="text-lg font-bold text-[#081b4b] dark:text-white font-display mt-0.5"
+              >
+                ¿Eliminar cierre del {pendingDelete.fecha}?
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                Esta acción borra la fila correspondiente en <strong className="font-mono">Historial_Cierres</strong> y no se puede deshacer.
+              </p>
+            </div>
+
+            <div className="bg-[#f4f7fc] dark:bg-[#09152e] border border-slate-200 dark:border-[#1f325c] rounded-lg p-3.5 text-xs space-y-1.5">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500 dark:text-slate-400">ID Cierre:</span>
+                <span className="font-mono font-semibold text-slate-900 dark:text-white">{pendingDelete.id}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500 dark:text-slate-400">Efectivo Real:</span>
+                <span className="font-mono font-semibold text-slate-900 dark:text-white">{formatCurrency(pendingDelete.efectivoReal)}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500 dark:text-slate-400">Mercado Pago Final:</span>
+                <span className="font-mono font-semibold text-slate-900 dark:text-white">{formatCurrency(pendingDelete.mpSaldoFinal)}</span>
+              </div>
+              <div className="flex justify-between gap-2 pt-1.5 border-t border-slate-200 dark:border-[#1f325c]">
+                <span className="text-slate-600 dark:text-slate-300 font-semibold">Total Consolidado:</span>
+                <span className="font-mono font-bold text-[#9e7310] dark:text-[#e6b84d]">{formatCurrency(pendingDelete.totalConsolidado)}</span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setPendingDelete(null)}
+                disabled={isBusy}
+                className="px-4 py-2 min-h-[40px] text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#122142] border border-slate-300 dark:border-[#283f72] hover:bg-slate-50 dark:hover:bg-[#182c56] rounded-lg cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const target = pendingDelete;
+                  setPendingDelete(null);
+                  await onDeleteClosure(target);
+                }}
+                disabled={isBusy}
+                className="px-4 py-2 min-h-[40px] text-sm font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 rounded-lg cursor-pointer"
+              >
+                Eliminar Cierre
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

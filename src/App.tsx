@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2, ExternalLink, Folder, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Download, ExternalLink, Folder, X } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { DailyControlView } from './components/DailyControlView';
 import { GoogleDriveView } from './components/GoogleDriveView';
@@ -27,6 +27,7 @@ import {
 } from './services/googleSheetsDirect';
 import {
   createEmptyDailyState,
+  deleteDayClosure,
   fetchBridgeState,
   loadBridgeConfig,
   saveBridgeConfig,
@@ -45,6 +46,11 @@ import type {
 interface FeedbackBanner {
   type: 'success' | 'error';
   message: string;
+}
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
 const THEME_STORAGE_KEY = 'control_caja_theme_v1';
@@ -94,6 +100,37 @@ export default function App() {
   const [showProvisionModal, setShowProvisionModal] = useState(false);
   const [isProvisioningWorkspace, setIsProvisioningWorkspace] = useState(false);
   const [createdFolderLink, setCreatedFolderLink] = useState<string | null>(null);
+
+  // Prompt nativo de instalación PWA en Android / Chrome
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [installBannerDismissed, setInstallBannerDismissed] = useState(false);
+
+  useEffect(() => {
+    const onBeforeInstall = (ev: Event) => {
+      ev.preventDefault();
+      setInstallPrompt(ev as BeforeInstallPromptEvent);
+    };
+    const onAppInstalled = () => {
+      setInstallPrompt(null);
+      setInstallBannerDismissed(true);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
+  }, []);
+
+  const handleInstallAppClick = useCallback(async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    try {
+      await installPrompt.userChoice;
+    } finally {
+      setInstallPrompt(null);
+    }
+  }, [installPrompt]);
 
   const showSuccess = useCallback((message: string) => {
     setFeedback({ type: 'success', message });
@@ -420,6 +457,28 @@ export default function App() {
     }
   };
 
+  const handleDeleteClosure = async (closure: ClosureRecord) => {
+    setIsBusy(true);
+    try {
+      const result = await deleteDayClosure(config, closure.id, driveAccessToken);
+      setDaily(result.daily);
+      setHistory(result.history);
+      setSource(result.source);
+      showSuccess(
+        result.source === 'local'
+          ? `Cierre del ${closure.fecha} eliminado del historial local.`
+          : `Cierre del ${closure.fecha} eliminado de Historial_Cierres.`
+      );
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        handleDriveAuthExpired();
+      }
+      showError(err);
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
   const alreadyClosedForDate = useMemo(
     () => history.some((item) => item.fecha === daily.fecha),
     [history, daily.fecha]
@@ -438,6 +497,48 @@ export default function App() {
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-20 md:pb-10 space-y-5">
+        {installPrompt && !installBannerDismissed && (
+          <div
+            role="region"
+            aria-label="Instalar aplicación"
+            className="bg-white dark:bg-[#0c1936] border border-[#c9971c] dark:border-[#d4a22a] rounded-xl px-4 py-3 flex items-center justify-between gap-3 shadow-sm"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <img
+                src="/icon-192.png"
+                alt="Control Caja"
+                className="w-9 h-9 rounded-lg border border-[#c9971c] shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-[#081b4b] dark:text-white truncate">
+                  Instalá Control Caja en tu celular
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-300 truncate">
+                  Acceso directo a pantalla completa como app nativa.
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleInstallAppClick()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] text-xs font-semibold text-white bg-[#081b4b] hover:bg-[#0d286b] dark:bg-[#13244a] dark:hover:bg-[#193061] dark:border dark:border-[#d4a22a] rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5 text-[#e6b84d]" />
+                <span>Instalar</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setInstallBannerDismissed(true)}
+                aria-label="Ocultar aviso de instalación"
+                className="p-1.5 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {feedback && (
           <div
             role="status"
@@ -547,6 +648,8 @@ export default function App() {
             {activeTab === 'historial' && (
               <HistoryView
                 history={history}
+                isBusy={isBusy}
+                onDeleteClosure={handleDeleteClosure}
                 onGoToDaily={() => setActiveTab('diario')}
               />
             )}

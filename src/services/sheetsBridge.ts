@@ -12,6 +12,7 @@ import {
   round2,
 } from '../utils/format';
 import {
+  deleteDayClosureDirect,
   readDirectSheetsState,
   saveCashDirect,
   saveDayClosureDirect,
@@ -567,6 +568,39 @@ export async function startNewDay(
   return writeLocalStore({
     ...current,
     daily: createEmptyDailyState(safeNewDate, carryEfectivoInicial, carryMpInicial),
+  });
+}
+
+export async function deleteDayClosure(
+  config: BridgeConfig,
+  closureId: string,
+  driveAccessToken?: string | null
+): Promise<FullBridgeState> {
+  const targetId = closureId.trim();
+  if (!targetId) {
+    throw new Error('ID de cierre inválido.');
+  }
+
+  if (config.mode === 'drive_sheets') {
+    const token = assertDriveSession(config, driveAccessToken);
+    const remote = await deleteDayClosureDirect(token, config.spreadsheetId, targetId);
+    const hydrated = hydrateRemoteMpMovements(remote, 'drive_sheets');
+    writeLocalStore(hydrated, 'drive_sheets');
+    return hydrated;
+  }
+
+  if (config.mode === 'sheets' && config.scriptUrl.trim()) {
+    const remote = await gasPost<FullBridgeState>(config.scriptUrl, {
+      action: 'deleteClosure',
+      id: targetId,
+    });
+    return hydrateRemoteMpMovements(remote, 'sheets');
+  }
+
+  const current = readLocalStore();
+  return writeLocalStore({
+    ...current,
+    history: current.history.filter((item) => item.id !== targetId),
   });
 }
 

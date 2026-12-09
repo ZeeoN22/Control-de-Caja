@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <title>Control Caja — Movimientos Internos</title>
+  <meta name="description" content="Control diario de Efectivo y Mercado Pago (PDF) conectado a Google Sheets mediante Google Apps Script." />
+  <meta name="theme-color" content="#081b4b" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Control Caja" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+  <style>
+    :root {
+      --bg: #071127;
+      --card: #0c1936;
+      --navy: #081b4b;
+      --gold: #d4a22a;
+      --border: #1f325c;
+      --text: #eef2fb;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    .app-shell {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+    iframe#gas-frame {
+      flex: 1;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      background: var(--bg);
+      display: block;
+    }
+    .loader {
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      background: radial-gradient(circle at top, #0d2359 0%, #071127 72%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      text-align: center;
+      gap: 14px;
+      transition: opacity 0.25s ease;
+    }
+    .loader.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .logo-img {
+      width: 84px;
+      height: 84px;
+      border-radius: 20px;
+      border: 2px solid var(--gold);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    .title {
+      font-size: 21px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .subtitle {
+      font-size: 13px;
+      color: var(--muted);
+      max-width: 320px;
+      line-height: 1.45;
+    }
+    .spinner {
+      width: 28px;
+      height: 28px;
+      border: 3px solid rgba(212, 162, 42, 0.25);
+      border-top-color: var(--gold);
+      border-radius: 50%;
+      animation: spin 0.85s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 42px;
+      padding: 10px 16px;
+      border-radius: 10px;
+      border: 1px solid var(--gold);
+      background: var(--navy);
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .btn-ghost {
+      background: transparent;
+      border-color: var(--border);
+      color: var(--muted);
+    }
+    .setup-card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--gold);
+      border-radius: 16px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      text-align: left;
+    }
+    .setup-input {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #09152e;
+      color: var(--text);
+      font-size: 13px;
+      font-family: ui-monospace, monospace;
+      outline: none;
+    }
+    .setup-input:focus { border-color: var(--gold); }
+    .setup-err { color: #f87171; font-size: 12px; }
+
+    .install-bar {
+      position: fixed;
+      left: 12px;
+      right: 12px;
+      bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+      z-index: 30;
+      max-width: 440px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--gold);
+      border-radius: 14px;
+      padding: 10px 12px;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+    }
+    .install-bar.show { display: flex; }
+    .install-txt { font-size: 12px; line-height: 1.3; }
+    .install-txt strong { display: block; color: var(--gold); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <iframe id="gas-frame" title="Control Caja — Movimientos Internos" allow="clipboard-read; clipboard-write"></iframe>
+
+    <div id="loader" class="loader">
+      <img class="logo-img" src="./icon-192.png" alt="Control Caja" />
+      <div class="title">Control Caja</div>
+      <div id="loader-status" class="subtitle">Conectando con tu planilla en Google Apps Script...</div>
+      <div id="loader-spinner" class="spinner"></div>
+
+      <div id="fallback-box" style="display:none;flex-direction:column;gap:8px;align-items:center;margin-top:6px">
+        <a id="fallback-link" class="btn" href="#" target="_blank" rel="noopener noreferrer">Abrir directo en el navegador</a>
+      </div>
+
+      <div id="setup-box" class="setup-card" style="display:none">
+        <div style="font-size:15px;font-weight:700;color:#d4a22a">Vincular Web App de Apps Script</div>
+        <div style="font-size:12px;color:#cbd5e1;line-height:1.45">
+          Peg&aacute; tu URL de despliegue de Google Apps Script (<code>https://script.google.com/macros/s/.../exec</code>) o reemplaz&aacute; <code>DEFAULT_APP_URL</code> en <code>pwa/index.html</code>.
+        </div>
+        <input id="setup-url-input" class="setup-input" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+        <div id="setup-err" class="setup-err" style="display:none"></div>
+        <button type="button" id="setup-save-btn" class="btn">Guardar y Abrir Control Caja</button>
+      </div>
+    </div>
+
+    <div id="install-bar" class="install-bar" role="dialog" aria-label="Instalar aplicación">
+      <div class="install-txt">
+        <strong>Instalar Control Caja</strong>
+        Agregala a tu pantalla de inicio en Android.
+      </div>
+      <div style="display:flex;gap:6px;flex-shrink:0">
+        <button type="button" id="btn-install" class="btn" style="min-height:36px;padding:6px 12px">Instalar</button>
+        <button type="button" id="btn-install-close" class="btn btn-ghost" style="min-height:36px;padding:6px 10px">&times;</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function() {
+      // Reemplazá este valor con tu URL /exec de Google Apps Script antes de publicar en GitHub Pages:
+      var DEFAULT_APP_URL = 'https://script.google.com/macros/s/AKfycbxYaA78Z90ADY7DRil3ZV27Z32INYVlj8AFtpArAmhJsDRT3i0Q5OdWayMSt5yhrdf1Rg/exec';
+      var STORAGE_KEY = 'control_caja_pwa_exec_url_v1';
+
+      var frame = document.getElementById('gas-frame');
+      var loader = document.getElementById('loader');
+      var statusEl = document.getElementById('loader-status');
+      var spinnerEl = document.getElementById('loader-spinner');
+      var fallbackBox = document.getElementById('fallback-box');
+      var fallbackLink = document.getElementById('fallback-link');
+      var setupBox = document.getElementById('setup-box');
+      var setupInput = document.getElementById('setup-url-input');
+      var setupErr = document.getElementById('setup-err');
+      var setupSaveBtn = document.getElementById('setup-save-btn');
+      var installBar = document.getElementById('install-bar');
+      var btnInstall = document.getElementById('btn-install');
+      var btnInstallClose = document.getElementById('btn-install-close');
+      var deferredPrompt = null;
+
+      function isValidExecUrl(url) {
+        return /^https:\/\/script\.google\.com\/macros\/s\/.+\/exec(\?.*)?$/i.test(String(url || '').trim());
+      }
+
+      function resolveAppUrl() {
+        try {
+          var params = new URLSearchParams(window.location.search);
+          var fromParam = params.get('exec') || params.get('gas');
+          if (isValidExecUrl(fromParam)) {
+            localStorage.setItem(STORAGE_KEY, fromParam.trim());
+            return fromParam.trim();
+          }
+        } catch (e) {}
+
+        if (isValidExecUrl(DEFAULT_APP_URL)) {
+          return DEFAULT_APP_URL.trim();
+        }
+
+        try {
+          var saved = localStorage.getItem(STORAGE_KEY);
+          if (isValidExecUrl(saved)) return saved.trim();
+        } catch (e) {}
+
+        return '';
+      }
+
+      function mountApp(url) {
+        setupBox.style.display = 'none';
+        spinnerEl.style.display = 'block';
+        statusEl.textContent = 'Cargando Control Caja desde Google Apps Script...';
+        fallbackLink.href = url;
+        frame.src = url;
+
+        var fallbackTimer = setTimeout(function() {
+          fallbackBox.style.display = 'flex';
+          statusEl.textContent = 'Si tarda en cargar dentro del marco, podés abrirla directo:';
+        }, 6500);
+
+        frame.onload = function() {
+          clearTimeout(fallbackTimer);
+          loader.className = 'loader hidden';
+        };
+      }
+
+      function showSetup() {
+        spinnerEl.style.display = 'none';
+        fallbackBox.style.display = 'none';
+        statusEl.textContent = 'Falta configurar la URL /exec de Google Apps Script.';
+        setupBox.style.display = 'flex';
+      }
+
+      setupSaveBtn.addEventListener('click', function() {
+        var val = String(setupInput.value || '').trim();
+        if (!isValidExecUrl(val)) {
+          setupErr.textContent = 'Ingresá una URL válida que empiece con https://script.google.com/macros/s/ y termine en /exec';
+          setupErr.style.display = 'block';
+          return;
+        }
+        setupErr.style.display = 'none';
+        try { localStorage.setItem(STORAGE_KEY, val); } catch (e) {}
+        mountApp(val);
+      });
+
+      window.addEventListener('beforeinstallprompt', function(ev) {
+        ev.preventDefault();
+        deferredPrompt = ev;
+        installBar.className = 'install-bar show';
+      });
+
+      btnInstall.addEventListener('click', function() {
+        if (!deferredPrompt) return;
+        deferredPrompt.prompt();
+        deferredPrompt.userChoice.then(function() {
+          deferredPrompt = null;
+          installBar.className = 'install-bar';
+        });
+      });
+
+      btnInstallClose.addEventListener('click', function() {
+        installBar.className = 'install-bar';
+      });
+
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', function() {
+          navigator.serviceWorker.register('./sw.js').catch(function() {});
+        });
+      }
+
+      var targetUrl = resolveAppUrl();
+      if (targetUrl) {
+        mountApp(targetUrl);
+      } else {
+        showSetup();
+      }
+    })();
+  </script>
+</body>
+</html>

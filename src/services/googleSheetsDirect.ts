@@ -1320,3 +1320,68 @@ export async function startNewDayDirect(
   await ensureDailyFormulasDirect(accessToken, spreadsheetId, meta.properties?.locale);
   return readDirectSheetsState(accessToken, spreadsheetId);
 }
+
+export async function deleteDayClosureDirect(
+  accessToken: string,
+  spreadsheetId: string,
+  closureId: string
+): Promise<FullBridgeState> {
+  const targetId = closureId.trim();
+  if (!targetId) {
+    throw new Error('ID de cierre inválido.');
+  }
+
+  const meta = await ensureSpreadsheetStructureDirect(accessToken, spreadsheetId);
+  const histSheet = (meta.sheets ?? []).find((s) => s.properties.title === SHEET_HISTORIAL);
+  if (!histSheet) {
+    throw new Error('No se encontró la pestaña Historial_Cierres.');
+  }
+
+  const colRes = await googleApiFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+      spreadsheetId
+    )}/values/${encodeURIComponent(`${SHEET_HISTORIAL}!A2:A5000`)}?valueRenderOption=FORMATTED_VALUE`,
+    accessToken
+  );
+  const colJson = (await colRes.json()) as { values?: unknown[][] };
+  const rows = colJson.values ?? [];
+
+  let rowIndex0Based = -1;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (String(rows[i]?.[0] ?? '').trim() === targetId) {
+      rowIndex0Based = i + 1; // +1 porque la fila 1 (índice 0) son los encabezados
+      break;
+    }
+  }
+
+  if (rowIndex0Based === -1) {
+    throw new Error(`No se encontró el cierre ${targetId} en Historial_Cierres.`);
+  }
+
+  await googleApiFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+      spreadsheetId
+    )}:batchUpdate`,
+    accessToken,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requests: [
+          {
+            deleteDimension: {
+              range: {
+                sheetId: histSheet.properties.sheetId,
+                dimension: 'ROWS',
+                startIndex: rowIndex0Based,
+                endIndex: rowIndex0Based + 1,
+              },
+            },
+          },
+        ],
+      }),
+    }
+  );
+
+  return readDirectSheetsState(accessToken, spreadsheetId);
+}
