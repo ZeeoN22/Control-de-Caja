@@ -5,3 +5,7 @@
 /sw.js
   Content-Type: application/javascript; charset=utf-8
   Cache-Control: no-cache, no-store, must-revalidate
+
+/og-preview.jpg
+  Content-Type: image/jpeg
+  Cache-Control: public, max-age=86400
