@@ -760,7 +760,10 @@
       </nav>
 
       <div class="top-actions">
+        <span id="role-pill" class="source-pill hidden"><span id="role-text">Cajero</span></span>
         <span id="source-pill" class="source-pill"><span class="dot"></span><span id="source-text">Sheets</span></span>
+        <button type="button" id="btn-pins" class="icon-btn hidden" title="Configurar PINs de acceso" onclick="openModal('pins')">&#128273;</button>
+        <button type="button" id="btn-lock" class="icon-btn hidden" title="Bloquear / Cerrar PIN" onclick="lockSession()">&#128274;</button>
         <button type="button" id="btn-sync" class="icon-btn" title="Sincronizar con Google Sheets" onclick="loadState(true)">&#8635;</button>
         <button type="button" id="btn-theme" class="icon-btn" title="Cambiar modo claro/nocturno" onclick="toggleTheme()">&#9790;</button>
       </div>
@@ -808,10 +811,18 @@
 
       var THEME_KEY = 'control_caja_gas_theme_v1';
       var LOCAL_KEY = 'control_caja_gas_local_v1';
+      var PIN_SESSION_KEY = 'control_caja_gas_pin_v1';
+
+      var savedPin = '';
+      try { savedPin = sessionStorage.getItem(PIN_SESSION_KEY) || ''; } catch (e) {}
 
       var STATE = {
         tab: 'diario',
         busy: false,
+        pin: savedPin,
+        role: null,
+        authError: '',
+        pinChangeError: '',
         source: 'sheets',
         hasUnsavedCash: false,
         mpTab: 'separadas',
@@ -981,27 +992,41 @@
         return typeof google !== 'undefined' && google && google.script && google.script.run;
       }
 
-      function runGas(methodName, args, onOk, onErr) {
+      function runGas(methodName, args, onOk, onErr, skipAutoPin) {
+        var finalArgs = Array.isArray(args) ? args.slice() : [];
+        if (!skipAutoPin && methodName !== 'apiVerifyPin' && methodName !== 'apiChangePins') {
+          finalArgs.push(STATE.pin || '');
+        }
         if (hasGasBackend()) {
           var runner = google.script.run
             .withSuccessHandler(function(res) { onOk(res); })
             .withFailureHandler(function(err) {
               var msg = (err && err.message) ? err.message : String(err || 'Error de servidor');
+              if (!skipAutoPin && (msg.indexOf('PIN de acceso inválido') !== -1 || msg.indexOf('Bloqueo temporal') !== -1 || msg.indexOf('setup()') !== -1)) {
+                STATE.pin = '';
+                STATE.role = null;
+                STATE.authError = msg;
+                try { sessionStorage.removeItem(PIN_SESSION_KEY); } catch (e) {}
+                updateNavUI();
+                renderCurrentView();
+              }
               onErr(msg);
             });
-          if (args && args.length === 1) {
-            runner[methodName](args[0]);
-          } else if (args && args.length === 2) {
-            runner[methodName](args[0], args[1]);
-          } else if (args && args.length === 3) {
-            runner[methodName](args[0], args[1], args[2]);
+          if (finalArgs.length === 1) {
+            runner[methodName](finalArgs[0]);
+          } else if (finalArgs.length === 2) {
+            runner[methodName](finalArgs[0], finalArgs[1]);
+          } else if (finalArgs.length === 3) {
+            runner[methodName](finalArgs[0], finalArgs[1], finalArgs[2]);
+          } else if (finalArgs.length === 4) {
+            runner[methodName](finalArgs[0], finalArgs[1], finalArgs[2], finalArgs[3]);
           } else {
             runner[methodName]();
           }
           return;
         }
         // Fallback local para previsualización sin Apps Script
-        localFallbackRpc(methodName, args || [], onOk, onErr);
+        localFallbackRpc(methodName, finalArgs, onOk, onErr);
       }
 
       function readLocalFallback() {
@@ -1022,8 +1047,17 @@
 
       function localFallbackRpc(method, args, onOk, onErr) {
         var st = readLocalFallback();
+        if (method === 'apiVerifyPin') {
+          onOk({ ok: true, role: 'owner' });
+          return;
+        }
+        if (method === 'apiChangePins') {
+          onOk({ ok: true });
+          return;
+        }
         if (method === 'apiGetState') {
           st.source = 'local';
+          st.role = 'owner';
           onOk(st);
           return;
         }
@@ -1626,6 +1660,7 @@
       }
 
       function updateNavUI() {
+        var unlocked = Boolean(STATE.role);
         var tabs = ['diario', 'pdf', 'drive', 'historial'];
         for (var i = 0; i < tabs.length; i++) {
           var t = tabs[i];
@@ -1633,6 +1668,20 @@
           var bEl = document.getElementById('bnav-' + t);
           if (dEl) dEl.className = 'nav-btn' + (STATE.tab === t ? ' active' : '');
           if (bEl) bEl.className = 'bnav-btn' + (STATE.tab === t ? ' active' : '');
+        }
+        var rolePill = document.getElementById('role-pill');
+        var roleTxt = document.getElementById('role-text');
+        if (rolePill && roleTxt) {
+          rolePill.className = 'source-pill' + (unlocked ? '' : ' hidden');
+          roleTxt.textContent = STATE.role === 'owner' ? 'Dueño' : 'Cajero';
+        }
+        var pinsBtn = document.getElementById('btn-pins');
+        if (pinsBtn) {
+          pinsBtn.className = 'icon-btn' + (unlocked && STATE.role === 'owner' ? '' : ' hidden');
+        }
+        var lockBtn = document.getElementById('btn-lock');
+        if (lockBtn) {
+          lockBtn.className = 'icon-btn' + (unlocked && hasGasBackend() ? '' : ' hidden');
         }
         var pill = document.getElementById('source-pill');
         var stxt = document.getElementById('source-text');
@@ -1642,18 +1691,97 @@
         }
         var syncBtn = document.getElementById('btn-sync');
         if (syncBtn) {
-          syncBtn.disabled = STATE.busy;
+          syncBtn.disabled = STATE.busy || !unlocked;
           syncBtn.className = 'icon-btn' + (STATE.busy ? ' spin' : '');
         }
       }
 
       function setTab(tab) {
+        if (!STATE.role) {
+          renderCurrentView();
+          return;
+        }
         STATE.tab = tab;
         updateNavUI();
         if (tab === 'drive' && !STATE.driveLoadedOnce && hasGasBackend()) {
           loadDrivePdfs();
         }
         renderCurrentView();
+      }
+
+      function lockSession() {
+        STATE.pin = '';
+        STATE.role = null;
+        STATE.daily = null;
+        STATE.history = [];
+        STATE.driveFiles = [];
+        STATE.driveLoadedOnce = false;
+        STATE.authError = '';
+        STATE.modal = null;
+        try { sessionStorage.removeItem(PIN_SESSION_KEY); } catch (e) {}
+        updateNavUI();
+        renderCurrentView();
+      }
+
+      function submitPinLogin(ev) {
+        if (ev && ev.preventDefault) ev.preventDefault();
+        var inp = document.getElementById('inp-login-pin');
+        var pinVal = inp ? String(inp.value || '').trim() : '';
+        if (!pinVal) {
+          STATE.authError = 'Ingresá tu PIN de acceso.';
+          renderCurrentView();
+          return false;
+        }
+        STATE.busy = true;
+        STATE.authError = '';
+        updateNavUI();
+        renderCurrentView();
+        runGas('apiVerifyPin', [pinVal], function(res) {
+          STATE.pin = pinVal;
+          STATE.role = (res && res.role) ? res.role : 'staff';
+          try { sessionStorage.setItem(PIN_SESSION_KEY, pinVal); } catch (e) {}
+          loadState(false);
+        }, function(err) {
+          STATE.busy = false;
+          STATE.authError = err || 'PIN inválido.';
+          updateNavUI();
+          renderCurrentView();
+        }, true);
+        return false;
+      }
+
+      function confirmChangePinsNow(ev) {
+        if (ev && ev.preventDefault) ev.preventDefault();
+        var curInp = document.getElementById('inp-pin-current');
+        var ownInp = document.getElementById('inp-pin-owner');
+        var stfInp = document.getElementById('inp-pin-staff');
+        var cur = curInp ? String(curInp.value || '').trim() : '';
+        var nOwn = ownInp ? String(ownInp.value || '').trim() : '';
+        var nStf = stfInp ? String(stfInp.value || '').trim() : '';
+        if (!cur || !nOwn) {
+          STATE.pinChangeError = 'Ingresá el PIN actual y el nuevo PIN de Dueño.';
+          renderModal();
+          return false;
+        }
+        STATE.busy = true;
+        STATE.pinChangeError = '';
+        renderModal();
+        updateNavUI();
+        runGas('apiChangePins', [cur, nOwn, nStf], function() {
+          STATE.busy = false;
+          STATE.pin = nOwn;
+          try { sessionStorage.setItem(PIN_SESSION_KEY, nOwn); } catch (e) {}
+          STATE.modal = null;
+          renderModal();
+          updateNavUI();
+          setFeedback('success', 'PINs actualizados correctamente.');
+        }, function(err) {
+          STATE.busy = false;
+          STATE.pinChangeError = err || 'No se pudieron actualizar los PINs.';
+          renderModal();
+          updateNavUI();
+        }, true);
+        return false;
       }
 
       /* ======================================================================
@@ -1664,12 +1792,20 @@
         STATE.daily = res.daily || createEmptyDaily();
         STATE.history = Array.isArray(res.history) ? res.history : [];
         STATE.source = res.source || 'sheets';
+        STATE.role = res.role || STATE.role || 'owner';
         if (res.meta) STATE.meta = res.meta;
         STATE.hasUnsavedCash = false;
         STATE.nextDateInput = nextPlainDate(STATE.daily.fecha);
       }
 
       function loadState(showToast) {
+        if (hasGasBackend() && !STATE.pin) {
+          STATE.busy = false;
+          STATE.role = null;
+          updateNavUI();
+          renderCurrentView();
+          return;
+        }
         STATE.busy = true;
         updateNavUI();
         runGas('apiGetState', [], function(res) {
@@ -1922,7 +2058,9 @@
         html += '<div class="total-box"><div class="total-box-lbl">Total Caja Consolidada</div><div class="total-box-val mono">' + esc(fmtMoney(c.totalConsolidado)) + '</div></div>';
         html += '<div class="flex-wrap">';
         html += '<button type="button" class="btn btn-primary" onclick="openModal(\'close\')"' + (STATE.busy ? ' disabled' : '') + '>Guardar Cierre</button>';
-        html += '<button type="button" class="btn" onclick="openModal(\'newday\')"' + (STATE.busy ? ' disabled' : '') + '>Nuevo D&iacute;a</button>';
+        if (STATE.role === 'owner') {
+          html += '<button type="button" class="btn" onclick="openModal(\'newday\')"' + (STATE.busy ? ' disabled' : '') + '>Nuevo D&iacute;a</button>';
+        }
         html += '</div>';
         html += '</div></div></section>';
 
@@ -2136,10 +2274,10 @@
         html += '<div class="hero-row"><div><div class="eyebrow">Integraci&oacute;n nativa Google Apps Script</div><h1 class="h1">Google Sheets y Google Drive</h1>';
         html += '<p class="muted mt-2">Sin login externo ni popups OAuth: la app opera directo con tu planilla <strong>' + esc(STATE.meta.spreadsheetName) + '</strong> y tu carpeta <strong>' + esc(STATE.meta.backupFolderName) + '</strong>.</p></div>';
         html += '<div class="flex-wrap">';
-        if (STATE.meta.spreadsheetUrl) {
+        if (STATE.role === 'owner' && STATE.meta.spreadsheetUrl) {
           html += '<a class="btn btn-primary" href="' + esc(STATE.meta.spreadsheetUrl) + '" target="_blank" rel="noopener noreferrer">Abrir Planilla Sheets</a>';
         }
-        if (STATE.meta.backupFolderUrl) {
+        if (STATE.role === 'owner' && STATE.meta.backupFolderUrl) {
           html += '<a class="btn" href="' + esc(STATE.meta.backupFolderUrl) + '" target="_blank" rel="noopener noreferrer">Abrir Carpeta Respaldos</a>';
         }
         html += '</div></div></section>';
@@ -2148,11 +2286,13 @@
         html += '<div class="eyebrow">Respaldos en un toque</div>';
         html += '<div class="flex-wrap mt-2">';
         html += '<button type="button" class="btn btn-primary" onclick="backupSnapshot(\'daily\')"' + (STATE.busy ? ' disabled' : '') + '>Respaldar Control Diario (JSON)</button>';
-        html += '<button type="button" class="btn" onclick="backupSnapshot(\'history\')"' + (STATE.busy ? ' disabled' : '') + '>Respaldar Historial (CSV)</button>';
+        if (STATE.role === 'owner') {
+          html += '<button type="button" class="btn" onclick="backupSnapshot(\'history\')"' + (STATE.busy ? ' disabled' : '') + '>Respaldar Historial (CSV)</button>';
+        }
         html += '</div></section>';
 
         html += '<section class="card">';
-        html += '<div class="card-head"><div><div class="eyebrow">Importar directo desde tu Drive</div><h2 class="h2">Archivos PDF en Google Drive</h2></div>';
+        html += '<div class="card-head"><div><div class="eyebrow">Carpeta: ' + esc(STATE.meta.backupFolderName) + '</div><h2 class="h2">PDFs en Carpeta de Respaldos</h2></div>';
         html += '<div class="flex-wrap">';
         html += '<input class="input" style="width:190px;min-height:36px" type="text" placeholder="Buscar PDF..." value="' + esc(STATE.driveSearch) + '" onchange="onDriveSearchChange(this.value)" />';
         html += '<button type="button" class="btn btn-sm btn-primary" onclick="loadDrivePdfs()"' + (STATE.driveLoading ? ' disabled' : '') + '>' + (STATE.driveLoading ? 'Buscando...' : 'Actualizar') + '</button>';
@@ -2309,7 +2449,9 @@
             var dCls = r.desvioEfectivo < 0 ? 'neg' : (r.desvioEfectivo > 0 ? 'warn' : 'pos');
             html += '<tr>';
             html += '<td><div class="date-del-cell">';
-            html += '<button type="button" class="btn-x-del" title="Eliminar cierre del ' + esc(r.fecha) + '" aria-label="Eliminar cierre del ' + esc(r.fecha) + '" onclick="openDeleteClosureModal(\'' + esc(r.id) + '\')"' + (STATE.busy ? ' disabled' : '') + '>&times;</button>';
+            if (STATE.role === 'owner') {
+              html += '<button type="button" class="btn-x-del" title="Eliminar cierre del ' + esc(r.fecha) + '" aria-label="Eliminar cierre del ' + esc(r.fecha) + '" onclick="openDeleteClosureModal(\'' + esc(r.id) + '\')"' + (STATE.busy ? ' disabled' : '') + '>&times;</button>';
+            }
             html += '<div><div class="mono" style="font-weight:700">' + esc(r.fecha) + '</div><div class="muted mono" style="font-size:10px">' + esc(r.id) + '</div></div>';
             html += '</div></td>';
             html += '<td class="num mono">' + esc(fmtMoney(r.efectivoInicial)) + '</td>';
@@ -2389,15 +2531,49 @@
           html += '<button type="button" class="btn" onclick="closeModal()">Cancelar</button>';
           html += '<button type="button" class="btn btn-danger" onclick="confirmDeleteClosureNow()">Eliminar Cierre</button>';
           html += '</div>';
+        } else if (STATE.modal === 'pins') {
+          html += '<div><div class="eyebrow">Seguridad por Roles</div><h3 class="h2">Configurar PIN Due&ntilde;o y Cajero</h3></div>';
+          if (STATE.pinChangeError) {
+            html += '<div class="banner error">' + esc(STATE.pinChangeError) + '</div>';
+          }
+          html += '<form onsubmit="return confirmChangePinsNow(event)" style="display:flex;flex-direction:column;gap:10px">';
+          html += '<div class="field"><label for="inp-pin-current">PIN Actual de Due&ntilde;o</label><input id="inp-pin-current" class="input mono" type="password" inputmode="numeric" required /></div>';
+          html += '<div class="field"><label for="inp-pin-owner">Nuevo PIN de Due&ntilde;o (4 a 12 d&iacute;gitos)</label><input id="inp-pin-owner" class="input mono" type="password" inputmode="numeric" minlength="4" maxlength="12" required /></div>';
+          html += '<div class="field"><label for="inp-pin-staff">Nuevo PIN de Cajero (4 a 12 d&iacute;gitos, opcional)</label><input id="inp-pin-staff" class="input mono" type="password" inputmode="numeric" maxlength="12" placeholder="Vac&iacute;o para deshabilitar" /></div>';
+          html += '<div class="modal-actions">';
+          html += '<button type="button" class="btn" onclick="closeModal()">Cancelar</button>';
+          html += '<button type="submit" class="btn btn-primary"' + (STATE.busy ? ' disabled' : '') + '>Guardar PINs</button>';
+          html += '</div></form>';
         }
 
         html += '</div></div>';
         root.innerHTML = html;
       }
 
+      function renderLoginScreen() {
+        var html = '<section class="card card-gold card-pad" style="max-width:420px;margin:28px auto">';
+        html += '<div class="eyebrow">Control Caja &middot; Acceso Protegido</div>';
+        html += '<h1 class="h1 mt-2">Ingresar con PIN</h1>';
+        html += '<p class="muted mt-2">Ingres&aacute; tu PIN de <strong>Due&ntilde;o</strong> o <strong>Cajero</strong> para operar con la planilla.</p>';
+        if (STATE.authError) {
+          html += '<div class="banner error mt-3">' + esc(STATE.authError) + '</div>';
+        }
+        html += '<form class="mt-3" onsubmit="return submitPinLogin(event)" style="display:flex;flex-direction:column;gap:12px">';
+        html += '<div class="field"><label for="inp-login-pin">PIN Num&eacute;rico</label>';
+        html += '<input id="inp-login-pin" class="input mono" type="password" inputmode="numeric" autocomplete="current-password" placeholder="••••" autofocus required /></div>';
+        html += '<button type="submit" class="btn btn-primary"' + (STATE.busy ? ' disabled' : '') + '>' + (STATE.busy ? 'Verificando...' : 'Ingresar') + '</button>';
+        html += '</form></section>';
+        return html;
+      }
+
       function renderCurrentView() {
         var root = document.getElementById('view-root');
         if (!root) return;
+        if (!STATE.role) {
+          root.innerHTML = renderLoginScreen();
+          renderModal();
+          return;
+        }
         if (STATE.tab === 'diario') root.innerHTML = renderDailyView();
         else if (STATE.tab === 'pdf') root.innerHTML = renderPdfView();
         else if (STATE.tab === 'drive') root.innerHTML = renderDriveView();
@@ -2410,6 +2586,9 @@
        * ==================================================================== */
 
       window.setTab = setTab;
+      window.lockSession = lockSession;
+      window.submitPinLogin = submitPinLogin;
+      window.confirmChangePinsNow = confirmChangePinsNow;
       window.toggleTheme = toggleTheme;
       window.loadState = loadState;
       window.clearFeedback = clearFeedback;
@@ -2425,6 +2604,7 @@
 
       window.openModal = function(kind) {
         if (kind === 'newday' && STATE.daily) STATE.nextDateInput = nextPlainDate(STATE.daily.fecha);
+        if (kind === 'pins') STATE.pinChangeError = '';
         STATE.modal = kind;
         renderModal();
       };
@@ -2457,6 +2637,10 @@
       };
       window.onAddExpense = function(ev) {
         if (ev && ev.preventDefault) ev.preventDefault();
+        if ((STATE.daily.gastosEfectivo || []).length >= 100) {
+          setFeedback('error', 'Se alcanzó el máximo de 100 gastos diarios.');
+          return false;
+        }
         var com = document.getElementById('exp-com');
         var con = document.getElementById('exp-con');
         var mon = document.getElementById('exp-mon');
