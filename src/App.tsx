@@ -37,6 +37,7 @@ import {
   startNewDay,
 } from './services/sheetsBridge';
 import type {
+  AccessRole,
   BridgeConfig,
   ClosureRecord,
   DailyControlState,
@@ -84,6 +85,7 @@ export default function App() {
   const [daily, setDaily] = useState<DailyControlState>(() => createEmptyDailyState());
   const [history, setHistory] = useState<ClosureRecord[]>([]);
   const [source, setSource] = useState<BridgeConfig['mode']>('local');
+  const [accessRole, setAccessRole] = useState<AccessRole>('owner');
 
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isBusy, setIsBusy] = useState(false);
@@ -172,6 +174,7 @@ export default function App() {
         setDaily(result.daily);
         setHistory(result.history);
         setSource(result.source);
+        setAccessRole(result.source === 'sheets' ? result.role ?? 'owner' : 'owner');
         if (showToastOnSuccess) {
           showSuccess('Datos sincronizados correctamente desde Google Sheets.');
         }
@@ -597,6 +600,7 @@ export default function App() {
                 isLoggingInDrive={isLoggingInDrive}
                 isBusy={isBusy}
                 alreadyClosedForDate={alreadyClosedForDate}
+                canStartNewDay={source !== 'sheets' || accessRole === 'owner'}
                 onGoogleSignIn={handleGoogleSignIn}
                 onSaveCash={handleSaveCash}
                 onSaveClosure={handleSaveClosure}
@@ -649,7 +653,11 @@ export default function App() {
               <HistoryView
                 history={history}
                 isBusy={isBusy}
-                onDeleteClosure={handleDeleteClosure}
+                onDeleteClosure={
+                  source !== 'sheets' || accessRole === 'owner'
+                    ? handleDeleteClosure
+                    : undefined
+                }
                 onGoToDaily={() => setActiveTab('diario')}
               />
             )}

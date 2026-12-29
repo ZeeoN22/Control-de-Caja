@@ -33,6 +33,7 @@ interface DailyControlViewProps {
   isLoggingInDrive: boolean;
   isBusy: boolean;
   alreadyClosedForDate: boolean;
+  canStartNewDay?: boolean;
   onGoogleSignIn: () => Promise<void>;
   onSaveCash: (updated: DailyControlState) => Promise<void>;
   onSaveClosure: (stateToClose: DailyControlState) => Promise<void>;
@@ -48,6 +49,7 @@ export function DailyControlView({
   isLoggingInDrive,
   isBusy,
   alreadyClosedForDate,
+  canStartNewDay = true,
   onGoogleSignIn,
   onSaveCash,
   onSaveClosure,
@@ -106,6 +108,10 @@ export function DailyControlView({
   const handleAddExpense = async (e: FormEvent) => {
     e.preventDefault();
     setGastoError(null);
+    if (gastos.length >= 100) {
+      setGastoError('Se alcanzó el máximo de 100 gastos en efectivo por jornada.');
+      return;
+    }
     const cleanComercio = comercio.trim();
     const parsedMonto = parseDecimalInput(montoGasto);
 
@@ -288,18 +294,20 @@ export function DailyControlView({
                 <span>Guardar Cierre</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setNextDateInput(getNextPlainDate(draftState.fecha));
-                  setShowNewDayModal(true);
-                }}
-                disabled={isBusy}
-                className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] text-sm font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-[#122142] border border-slate-300 dark:border-[#283f72] hover:bg-slate-50 dark:hover:bg-[#182c56] disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <RotateCcw className="w-4 h-4" />
-                <span>Nuevo Día</span>
-              </button>
+              {canStartNewDay && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNextDateInput(getNextPlainDate(draftState.fecha));
+                    setShowNewDayModal(true);
+                  }}
+                  disabled={isBusy}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] text-sm font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-[#122142] border border-slate-300 dark:border-[#283f72] hover:bg-slate-50 dark:hover:bg-[#182c56] disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Nuevo Día</span>
+                </button>
+              )}
             </div>
           </div>
         </div>

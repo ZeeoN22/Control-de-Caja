@@ -327,19 +327,202 @@ function ensureAllSheets() {
   return ss;
 }
 
+var PROP_PIN_SALT = 'PIN_SALT';
+var PROP_OWNER_PIN_HASH = 'OWNER_PIN_HASH';
+var PROP_STAFF_PIN_HASH = 'STAFF_PIN_HASH';
+var PIN_FAIL_CACHE_KEY = 'control_caja_pin_fails_v1';
+var PIN_MAX_FAILS = 5;
+var PIN_LOCK_TTL_SEC = 600;
+
+function bytesToHex_(bytes) {
+  var hex = '';
+  for (var i = 0; i < bytes.length; i++) {
+    var b = bytes[i] & 0xff;
+    hex += (b < 16 ? '0' : '') + b.toString(16);
+  }
+  return hex;
+}
+
+function hashPin_(salt, pin) {
+  var raw = String(salt || '') + ':' + String(pin || '').trim();
+  var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw, Utilities.Charset.UTF_8);
+  return bytesToHex_(digest);
+}
+
+function constantTimeEq_(a, b) {
+  var sa = String(a || '');
+  var sb = String(b || '');
+  if (sa.length !== sb.length) return false;
+  var diff = 0;
+  for (var i = 0; i < sa.length; i++) {
+    diff |= sa.charCodeAt(i) ^ sb.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function generateNumericPin_(len) {
+  var digits = '0123456789';
+  var out = '';
+  for (var i = 0; i < len; i++) {
+    out += digits.charAt(Math.floor(Math.random() * digits.length));
+  }
+  return out;
+}
+
+function savePinsInternal_(ownerPin, staffPin) {
+  var cleanOwner = String(ownerPin || '').trim();
+  var cleanStaff = String(staffPin || '').trim();
+  if (!/^\d{4,12}$/.test(cleanOwner)) {
+    throw new Error('El PIN de Dueño debe tener entre 4 y 12 dígitos numéricos.');
+  }
+  if (cleanStaff && !/^\d{4,12}$/.test(cleanStaff)) {
+    throw new Error('El PIN de Cajero debe tener entre 4 y 12 dígitos numéricos (o quedar vacío).');
+  }
+  if (cleanStaff && cleanStaff === cleanOwner) {
+    throw new Error('El PIN de Cajero no puede ser igual al PIN de Dueño.');
+  }
+  var salt = Utilities.getUuid().replace(/-/g, '');
+  var props = PropertiesService.getScriptProperties();
+  props.setProperty(PROP_PIN_SALT, salt);
+  props.setProperty(PROP_OWNER_PIN_HASH, hashPin_(salt, cleanOwner));
+  if (cleanStaff) {
+    props.setProperty(PROP_STAFF_PIN_HASH, hashPin_(salt, cleanStaff));
+  } else {
+    props.deleteProperty(PROP_STAFF_PIN_HASH);
+  }
+  try {
+    CacheService.getScriptCache().remove(PIN_FAIL_CACHE_KEY);
+  } catch (e) {}
+}
+
+function ensureInitialPins_() {
+  var props = PropertiesService.getScriptProperties();
+  var existingOwner = props.getProperty(PROP_OWNER_PIN_HASH);
+  if (existingOwner) {
+    return null;
+  }
+  var ownerPin = generateNumericPin_(6);
+  var staffPin = generateNumericPin_(4);
+  while (staffPin === ownerPin) {
+    staffPin = generateNumericPin_(4);
+  }
+  savePinsInternal_(ownerPin, staffPin);
+  Logger.log('======================================================');
+  Logger.log('PINs iniciales generados para Control Caja:');
+  Logger.log('PIN DUENO (6 digitos): ' + ownerPin);
+  Logger.log('PIN CAJERO (4 digitos): ' + staffPin);
+  Logger.log('Guardalos en un lugar seguro. Podes cambiarlos desde el menu Control Caja o la app.');
+  Logger.log('======================================================');
+  if (typeof console !== 'undefined' && console.log) {
+    console.log('PIN DUENO: ' + ownerPin + ' | PIN CAJERO: ' + staffPin);
+  }
+  return { ownerPin: ownerPin, staffPin: staffPin };
+}
+
+function verifyAccessPin_(pin, requiredRole) {
+  var cache = CacheService.getScriptCache();
+  var failsRaw = cache.get(PIN_FAIL_CACHE_KEY);
+  var fails = parseInt(failsRaw || '0', 10) || 0;
+  if (fails >= PIN_MAX_FAILS) {
+    throw new Error('Bloqueo temporal por seguridad: demasiados intentos de PIN fallidos. Esperá 10 minutos.');
+  }
+
+  var props = PropertiesService.getScriptProperties();
+  var salt = props.getProperty(PROP_PIN_SALT);
+  var ownerHash = props.getProperty(PROP_OWNER_PIN_HASH);
+  var staffHash = props.getProperty(PROP_STAFF_PIN_HASH);
+  if (!salt || !ownerHash) {
+    throw new Error('Seguridad activa: abrí Extensiones > Apps Script y ejecutá setup() una vez para generar tus PINs.');
+  }
+
+  var cleanPin = String(pin === null || pin === undefined ? '' : pin).trim();
+  if (!cleanPin) {
+    throw new Error('PIN de acceso inválido.');
+  }
+
+  var candidateHash = hashPin_(salt, cleanPin);
+  var role = null;
+  if (constantTimeEq_(candidateHash, ownerHash)) {
+    role = 'owner';
+  } else if (staffHash && constantTimeEq_(candidateHash, staffHash)) {
+    role = 'staff';
+  }
+
+  if (!role) {
+    cache.put(PIN_FAIL_CACHE_KEY, String(fails + 1), PIN_LOCK_TTL_SEC);
+    throw new Error('PIN de acceso inválido.');
+  }
+
+  if (fails > 0) {
+    cache.remove(PIN_FAIL_CACHE_KEY);
+  }
+
+  if (requiredRole === 'owner' && role !== 'owner') {
+    throw new Error('Permiso denegado: esta acción solo puede realizarla el Dueño.');
+  }
+  return role;
+}
+
 /**
- * Ejecutar una vez desde el editor de Apps Script para inicializar las 3 pestañas
- * sin sobrescribir datos existentes.
+ * Ejecutar una vez desde el editor de Apps Script para inicializar las 3 pestañas,
+ * la carpeta de respaldos y los PINs de seguridad sin sobrescribir datos existentes.
  */
 function setup() {
   var ss = ensureAllSheets();
   ensureBackupFolder();
-  return {
+  var generated = ensureInitialPins_();
+  var res = {
     ok: true,
     spreadsheetName: ss.getName(),
     spreadsheetUrl: ss.getUrl(),
-    sheets: [SHEET_DIARIO, SHEET_MP, SHEET_HISTORIAL]
+    sheets: [SHEET_DIARIO, SHEET_MP, SHEET_HISTORIAL],
+    pinsConfigured: true
   };
+  if (generated) {
+    res.initialPinsGenerated = generated;
+  }
+  return res;
+}
+
+/**
+ * Ejecutable desde el editor de Apps Script para regenerar ambos PINs e imprimirlos en el registro.
+ */
+function resetearPinsDesdeEditor() {
+  var ownerPin = generateNumericPin_(6);
+  var staffPin = generateNumericPin_(4);
+  while (staffPin === ownerPin) {
+    staffPin = generateNumericPin_(4);
+  }
+  savePinsInternal_(ownerPin, staffPin);
+  Logger.log('NUEVO PIN DUENO: ' + ownerPin);
+  Logger.log('NUEVO PIN CAJERO: ' + staffPin);
+  return { ok: true, ownerPin: ownerPin, staffPin: staffPin };
+}
+
+function menuConfigurarPins() {
+  var ui = SpreadsheetApp.getUi();
+  var r1 = ui.prompt(
+    'Configurar PIN de Dueño',
+    'Ingresá el nuevo PIN de Dueño (4 a 12 dígitos numéricos):',
+    ui.ButtonSet.OK_CANCEL
+  );
+  if (r1.getSelectedButton() !== ui.Button.OK) return;
+  var newOwner = String(r1.getResponseText() || '').trim();
+
+  var r2 = ui.prompt(
+    'Configurar PIN de Cajero / Empleado',
+    'Ingresá el PIN de Cajero (4 a 12 dígitos, distinto al del Dueño) o dejalo vacío para deshabilitar acceso de cajero:',
+    ui.ButtonSet.OK_CANCEL
+  );
+  if (r2.getSelectedButton() !== ui.Button.OK) return;
+  var newStaff = String(r2.getResponseText() || '').trim();
+
+  try {
+    savePinsInternal_(newOwner, newStaff);
+    ui.alert('PINs actualizados correctamente.');
+  } catch (err) {
+    ui.alert('Error: ' + (err && err.message ? err.message : String(err)));
+  }
 }
 
 function onOpen() {
@@ -347,6 +530,7 @@ function onOpen() {
     SpreadsheetApp.getUi()
       .createMenu('Control Caja')
       .addItem('Inicializar / Verificar Pestañas', 'setup')
+      .addItem('Configurar PIN Dueño y Cajero', 'menuConfigurarPins')
       .addToUi();
   } catch (e) {
     // No disponible en ejecuciones headless
@@ -552,6 +736,9 @@ function writeCashInternal(payload) {
     ? null
     : money(payload.efectivoReal);
   var gastos = Array.isArray(payload.gastosEfectivo) ? payload.gastosEfectivo : [];
+  if (gastos.length > 100) {
+    throw new Error('Se alcanzó el máximo de 100 gastos diarios en Control_Diario.');
+  }
 
   putTextCell(sh, 'B2', safeFecha);
   putNumberCell(sh, 'B4', efIni);
@@ -561,7 +748,7 @@ function writeCashInternal(payload) {
 
   // Reescribir bloque D5:G104 sin borrar encabezados
   var grid = [];
-  var limit = Math.min(gastos.length, 100);
+  var limit = gastos.length;
   for (var i = 0; i < 100; i++) {
     if (i < limit) {
       var g = gastos[i] || {};
@@ -804,9 +991,21 @@ function ensureBackupFolder() {
   return DriveApp.createFolder(BACKUP_FOLDER_NAME);
 }
 
-function apiListDrivePdfs(searchQuery) {
+function isFileInsideFolder_(file, folderId) {
+  var parents = file.getParents();
+  while (parents.hasNext()) {
+    if (parents.next().getId() === folderId) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function apiListDrivePdfs(searchQuery, pin) {
+  verifyAccessPin_(pin, 'staff');
   var q = String(searchQuery || '').trim().toLowerCase();
-  var files = DriveApp.getFilesByType(MimeType.PDF);
+  var folder = ensureBackupFolder();
+  var files = folder.getFilesByType(MimeType.PDF);
   var list = [];
   var scanned = 0;
   while (files.hasNext() && list.length < 30 && scanned < 200) {
@@ -829,9 +1028,14 @@ function apiListDrivePdfs(searchQuery) {
   return list;
 }
 
-function apiGetDrivePdfBase64(fileId) {
+function apiGetDrivePdfBase64(fileId, pin) {
+  verifyAccessPin_(pin, 'staff');
   if (!fileId) throw new Error('ID de archivo inválido.');
+  var folder = ensureBackupFolder();
   var file = DriveApp.getFileById(String(fileId));
+  if (file.isTrashed() || !isFileInsideFolder_(file, folder.getId())) {
+    throw new Error('Acceso denegado: solo se pueden leer PDFs ubicados en la carpeta ' + BACKUP_FOLDER_NAME + '.');
+  }
   var blob = file.getBlob();
   return {
     name: file.getName(),
@@ -840,7 +1044,8 @@ function apiGetDrivePdfBase64(fileId) {
   };
 }
 
-function apiBackupPdfToDrive(fileName, base64Data, fecha) {
+function apiBackupPdfToDrive(fileName, base64Data, fecha, pin) {
+  verifyAccessPin_(pin, 'staff');
   return withScriptLock(function() {
     if (!base64Data) throw new Error('No se recibieron datos del PDF.');
     var folder = ensureBackupFolder();
@@ -859,7 +1064,8 @@ function apiBackupPdfToDrive(fileName, base64Data, fecha) {
   });
 }
 
-function apiBackupSnapshotToDrive(kind) {
+function apiBackupSnapshotToDrive(kind, pin) {
+  verifyAccessPin_(pin, kind === 'history' ? 'owner' : 'staff');
   return withScriptLock(function() {
     var folder = ensureBackupFolder();
     var state = readFullStateInternal();
@@ -914,49 +1120,76 @@ function apiBackupSnapshotToDrive(kind) {
  * ENDPOINTS RPC PARA google.script.run (Index.html)
  * ========================================================================== */
 
-function apiGetState() {
-  _clearCache();
-  var state = readFullStateInternal();
-  try {
-    state.meta.backupFolderUrl = ensureBackupFolder().getUrl();
-  } catch (e) {
+function apiVerifyPin(pin) {
+  var role = verifyAccessPin_(pin, 'staff');
+  return { ok: true, role: role };
+}
+
+function apiChangePins(currentOwnerPin, newOwnerPin, newStaffPin) {
+  verifyAccessPin_(currentOwnerPin, 'owner');
+  savePinsInternal_(newOwnerPin, newStaffPin);
+  return { ok: true };
+}
+
+function buildStateForRole_(state, role) {
+  state.role = role;
+  if (role !== 'owner') {
+    state.meta.spreadsheetUrl = '';
     state.meta.backupFolderUrl = '';
+  } else {
+    try {
+      state.meta.backupFolderUrl = ensureBackupFolder().getUrl();
+    } catch (e) {
+      state.meta.backupFolderUrl = '';
+    }
   }
   return state;
 }
 
-function apiSaveCash(payload) {
+function apiGetState(pin) {
+  var role = verifyAccessPin_(pin, 'staff');
+  _clearCache();
+  var state = readFullStateInternal();
+  return buildStateForRole_(state, role);
+}
+
+function apiSaveCash(payload, pin) {
+  var role = verifyAccessPin_(pin, 'staff');
   return withScriptLock(function() {
-    return writeCashInternal(payload || {});
+    return buildStateForRole_(writeCashInternal(payload || {}), role);
   });
 }
 
-function apiSaveMpImport(payload) {
+function apiSaveMpImport(payload, pin) {
+  var role = verifyAccessPin_(pin, 'staff');
   return withScriptLock(function() {
-    return writeMpImportInternal(payload || {});
+    return buildStateForRole_(writeMpImportInternal(payload || {}), role);
   });
 }
 
-function apiSaveClosure(payload) {
+function apiSaveClosure(payload, pin) {
+  var role = verifyAccessPin_(pin, 'staff');
   return withScriptLock(function() {
-    return writeClosureInternal(payload || {});
+    return buildStateForRole_(writeClosureInternal(payload || {}), role);
   });
 }
 
-function apiStartNewDay(payload) {
+function apiStartNewDay(payload, pin) {
+  var role = verifyAccessPin_(pin, 'owner');
   return withScriptLock(function() {
-    return writeNewDayInternal(payload || {});
+    return buildStateForRole_(writeNewDayInternal(payload || {}), role);
   });
 }
 
-function apiDeleteClosure(closureId) {
+function apiDeleteClosure(closureId, pin) {
+  var role = verifyAccessPin_(pin, 'owner');
   return withScriptLock(function() {
-    return writeDeleteClosureInternal(closureId);
+    return buildStateForRole_(writeDeleteClosureInternal(closureId), role);
   });
 }
 
 /* ============================================================================
- * WEB APP ENTRYPOINTS (HtmlService + API JSON compatible con Netlify)
+ * WEB APP ENTRYPOINTS (HtmlService + API JSON con autenticación por PIN)
  * ========================================================================== */
 
 function jsonResponse(obj) {
@@ -968,29 +1201,11 @@ function jsonResponse(obj) {
 function doGet(e) {
   var action = (e && e.parameter && e.parameter.action) ? String(e.parameter.action).trim() : '';
 
-  // Modo API JSON (compatibilidad con Enlace de equipo en Netlify)
-  if (action === 'ping') {
-    try {
-      var ss = ensureAllSheets();
-      return jsonResponse({
-        ok: true,
-        data: {
-          spreadsheetName: ss.getName(),
-          sheets: [SHEET_DIARIO, SHEET_MP, SHEET_HISTORIAL],
-          serverTime: nowTs()
-        }
-      });
-    } catch (err) {
-      return jsonResponse({ ok: false, error: err && err.message ? err.message : String(err) });
-    }
-  }
-
-  if (action === 'getState') {
-    try {
-      return jsonResponse({ ok: true, data: apiGetState() });
-    } catch (err) {
-      return jsonResponse({ ok: false, error: err && err.message ? err.message : String(err) });
-    }
+  if (action) {
+    return jsonResponse({
+      ok: false,
+      error: 'Autenticación por PIN requerida vía POST.'
+    });
   }
 
   // Modo WebApp móvil (embebible en wrapper PWA con ALLOWALL)
@@ -1005,21 +1220,41 @@ function doPost(e) {
     var rawBody = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
     var payload = JSON.parse(rawBody);
     var action = String(payload.action || '').trim();
+    var pin = String(payload.pin || '').trim();
 
+    if (action === 'ping') {
+      var role = verifyAccessPin_(pin, 'staff');
+      var ss = ensureAllSheets();
+      return jsonResponse({
+        ok: true,
+        data: {
+          spreadsheetName: ss.getName(),
+          sheets: [SHEET_DIARIO, SHEET_MP, SHEET_HISTORIAL],
+          serverTime: nowTs(),
+          role: role
+        }
+      });
+    }
+    if (action === 'getState') {
+      return jsonResponse({ ok: true, data: apiGetState(pin) });
+    }
     if (action === 'saveCash') {
-      return jsonResponse({ ok: true, data: apiSaveCash(payload) });
+      return jsonResponse({ ok: true, data: apiSaveCash(payload, pin) });
     }
     if (action === 'saveMpImport') {
-      return jsonResponse({ ok: true, data: apiSaveMpImport(payload) });
+      return jsonResponse({ ok: true, data: apiSaveMpImport(payload, pin) });
     }
     if (action === 'saveClosure') {
-      return jsonResponse({ ok: true, data: apiSaveClosure(payload) });
+      return jsonResponse({ ok: true, data: apiSaveClosure(payload, pin) });
     }
     if (action === 'newDay') {
-      return jsonResponse({ ok: true, data: apiStartNewDay(payload) });
+      return jsonResponse({ ok: true, data: apiStartNewDay(payload, pin) });
     }
     if (action === 'deleteClosure') {
-      return jsonResponse({ ok: true, data: apiDeleteClosure(payload.id || payload.closureId) });
+      return jsonResponse({ ok: true, data: apiDeleteClosure(payload.id || payload.closureId, pin) });
+    }
+    if (action === 'changePins') {
+      return jsonResponse({ ok: true, data: apiChangePins(pin, payload.newOwnerPin, payload.newStaffPin) });
     }
     return jsonResponse({ ok: false, error: 'Acción no reconocida: ' + action });
   } catch (err) {

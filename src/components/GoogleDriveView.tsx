@@ -39,7 +39,12 @@ import {
   WORKSPACE_FOLDER_NAME,
   WORKSPACE_SHEET_NAME,
 } from '../services/googleSheetsDirect';
-import { pingAppsScript } from '../services/sheetsBridge';
+import {
+  clearBridgePin,
+  getBridgePin,
+  pingAppsScript,
+  setBridgePin,
+} from '../services/sheetsBridge';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface GoogleDriveViewProps {
@@ -191,6 +196,8 @@ export function GoogleDriveView({
   const [importingFileId, setImportingFileId] = useState<string | null>(null);
   const [pendingMutation, setPendingMutation] = useState<PendingDriveMutation | null>(null);
   const [teamScriptUrl, setTeamScriptUrl] = useState(config.scriptUrl || '');
+  const [teamPin, setTeamPin] = useState(() => getBridgePin());
+  const [teamRole, setTeamRole] = useState<'owner' | 'staff' | null>(null);
   const [isTestingTeamLink, setIsTestingTeamLink] = useState(false);
   const [teamSheetName, setTeamSheetName] = useState<string | null>(null);
   const [copiedTeamLink, setCopiedTeamLink] = useState(false);
@@ -347,7 +354,10 @@ export function GoogleDriveView({
   const handleSaveTeamLink = async () => {
     setIsTestingTeamLink(true);
     try {
-      const ping = await pingAppsScript(trimmedTeamUrl);
+      const cleanPin = teamPin.trim();
+      const ping = await pingAppsScript(trimmedTeamUrl, cleanPin);
+      setBridgePin(cleanPin);
+      setTeamRole(ping.role ?? 'owner');
       setTeamSheetName(ping.spreadsheetName || WORKSPACE_SHEET_NAME);
       await onUpdateConfig({
         ...config,
@@ -356,7 +366,9 @@ export function GoogleDriveView({
         lastTestedAt: new Date().toISOString(),
       });
       onNotifySuccess(
-        `Enlace de equipo conectado a "${ping.spreadsheetName || WORKSPACE_SHEET_NAME}".`
+        `Enlace de equipo conectado a "${ping.spreadsheetName || WORKSPACE_SHEET_NAME}" (${
+          ping.role === 'staff' ? 'Modo Cajero' : 'Modo Dueño'
+        }).`
       );
     } catch (err) {
       onNotifyError(err);
@@ -367,6 +379,9 @@ export function GoogleDriveView({
 
   const handleDisconnectTeamLink = async () => {
     setTeamSheetName(null);
+    setTeamRole(null);
+    setTeamPin('');
+    clearBridgePin();
     await onUpdateConfig({
       ...config,
       mode: config.spreadsheetId ? 'drive_sheets' : 'local',
@@ -424,10 +439,19 @@ export function GoogleDriveView({
           aria-label="URL de enlace compartido para equipo"
           className="flex-1 px-3 py-2 min-h-[40px] text-sm bg-white dark:bg-[#09152e] border border-slate-300 dark:border-[#243a6b] rounded-lg text-slate-900 dark:text-white font-mono placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#c9971c]"
         />
+        <input
+          type="password"
+          inputMode="numeric"
+          value={teamPin}
+          onChange={(e) => setTeamPin(e.target.value)}
+          placeholder="PIN Dueño o Cajero"
+          aria-label="PIN de acceso de Apps Script"
+          className="sm:w-44 px-3 py-2 min-h-[40px] text-sm bg-white dark:bg-[#09152e] border border-slate-300 dark:border-[#243a6b] rounded-lg text-slate-900 dark:text-white font-mono placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#c9971c]"
+        />
         <button
           type="button"
           onClick={() => void handleSaveTeamLink()}
-          disabled={isTestingTeamLink || !trimmedTeamUrl}
+          disabled={isTestingTeamLink || !trimmedTeamUrl || !teamPin.trim()}
           className="px-4 py-2 min-h-[40px] text-sm font-medium text-white bg-[#081b4b] hover:bg-[#0d286b] dark:bg-[#13244a] dark:hover:bg-[#193061] dark:border dark:border-[#d4a22a] disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
         >
           {isTestingTeamLink ? 'Conectando...' : 'Vincular enlace'}
@@ -447,6 +471,7 @@ export function GoogleDriveView({
       {teamSheetName && (
         <p className="text-xs text-emerald-800 dark:text-emerald-300">
           Planilla vinculada: <strong>{teamSheetName}</strong>
+          {teamRole ? ` · ${teamRole === 'staff' ? 'Modo Cajero' : 'Modo Dueño'}` : ''}
         </p>
       )}
 
@@ -499,8 +524,8 @@ export function GoogleDriveView({
               Conectar Google Drive
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              Iniciá sesión con Google para habilitar el acceso a tus archivos de Google Drive
-              con tu permiso:
+              Iniciá sesión con Google para habilitar acceso acotado únicamente a los archivos y
+              planillas creados por Control Caja en tu Google Drive (<code>drive.file</code>):
             </p>
           </div>
 
