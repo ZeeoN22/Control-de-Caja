@@ -1,4 +1,5 @@
 export type ArqueoEstado = 'Pendiente' | 'Cuadrado OK' | 'Faltante' | 'Sobrante';
+export type AccessRole = 'owner' | 'staff';
 
 export interface ExpenseItem {
   id: string;
@@ -92,4 +93,5 @@ export interface FullBridgeState {
   daily: DailyControlState;
   history: ClosureRecord[];
   source: 'local' | 'drive_sheets' | 'sheets';
+  role?: AccessRole;
 }

@@ -1,4 +1,5 @@
 import type {
+  AccessRole,
   BridgeConfig,
   ClosureRecord,
   DailyControlState,
@@ -25,6 +26,36 @@ import {
 const CONFIG_STORAGE_KEY = 'control_caja_bridge_config_v1';
 const LOCAL_STATE_STORAGE_KEY = 'control_caja_local_state_v1';
 const MP_MOVS_CACHE_KEY = 'control_caja_mp_movs_cache_v1';
+const BRIDGE_PIN_SESSION_KEY = 'control_caja_bridge_pin_v1';
+
+export function getBridgePin(): string {
+  try {
+    return sessionStorage.getItem(BRIDGE_PIN_SESSION_KEY)?.trim() || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setBridgePin(pin: string): void {
+  try {
+    const clean = pin.trim();
+    if (clean) {
+      sessionStorage.setItem(BRIDGE_PIN_SESSION_KEY, clean);
+    } else {
+      sessionStorage.removeItem(BRIDGE_PIN_SESSION_KEY);
+    }
+  } catch {
+    // Ignorar error de almacenamiento
+  }
+}
+
+export function clearBridgePin(): void {
+  try {
+    sessionStorage.removeItem(BRIDGE_PIN_SESSION_KEY);
+  } catch {
+    // Ignorar
+  }
+}
 
 function saveMpMovementsCache(archivoNombre: string, movimientos: MpSummary['movimientos']) {
   try {
@@ -238,33 +269,20 @@ function validateScriptUrl(url: string): string {
   return trimmed;
 }
 
-async function gasGet<T>(scriptUrl: string, action: string): Promise<T> {
+async function gasPost<T>(
+  scriptUrl: string,
+  payload: Record<string, unknown>,
+  pinOverride?: string
+): Promise<T> {
   const validUrl = validateScriptUrl(scriptUrl);
-  const separator = validUrl.includes('?') ? '&' : '?';
-  const target = `${validUrl}${separator}action=${encodeURIComponent(action)}&_ts=${Date.now()}`;
-  const response = await fetch(target, {
-    method: 'GET',
-    redirect: 'follow',
-  });
-  if (!response.ok) {
-    throw new Error(`Error HTTP ${response.status} al consultar Google Apps Script.`);
-  }
-  const json = (await response.json()) as { ok: boolean; error?: string; data?: T } & T;
-  if (!json.ok) {
-    throw new Error(json.error || 'Google Apps Script devolvió un error inesperado.');
-  }
-  return (json.data !== undefined ? json.data : json) as T;
-}
-
-async function gasPost<T>(scriptUrl: string, payload: Record<string, unknown>): Promise<T> {
-  const validUrl = validateScriptUrl(scriptUrl);
+  const pin = (pinOverride !== undefined ? pinOverride : getBridgePin()).trim();
   const response = await fetch(validUrl, {
     method: 'POST',
     redirect: 'follow',
     headers: {
       'Content-Type': 'text/plain;charset=utf-8',
     },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ ...payload, pin }),
   });
   if (!response.ok) {
     throw new Error(`Error HTTP ${response.status} al escribir en Google Apps Script.`);
@@ -280,10 +298,14 @@ export interface PingResult {
   spreadsheetName: string;
   sheets: string[];
   serverTime: string;
+  role?: AccessRole;
 }
 
-export async function pingAppsScript(scriptUrl: string): Promise<PingResult> {
-  return gasGet<PingResult>(scriptUrl, 'ping');
+export async function pingAppsScript(
+  scriptUrl: string,
+  pin?: string
+): Promise<PingResult> {
+  return gasPost<PingResult>(scriptUrl, { action: 'ping' }, pin);
 }
 
 function assertDriveSession(config: BridgeConfig, driveAccessToken?: string | null): string {
@@ -313,7 +335,7 @@ export async function fetchBridgeState(
   }
 
   if (config.mode === 'sheets' && config.scriptUrl.trim()) {
-    const remote = await gasGet<FullBridgeState>(config.scriptUrl, 'getState');
+    const remote = await gasPost<FullBridgeState>(config.scriptUrl, { action: 'getState' });
     return hydrateRemoteMpMovements(remote, 'sheets');
   }
 
@@ -603,4 +625,3 @@ export async function deleteDayClosure(
     history: current.history.filter((item) => item.id !== targetId),
   });
 }
-

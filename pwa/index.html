@@ -194,12 +194,13 @@
 
       <div id="fallback-box" style="display:none;flex-direction:column;gap:8px;align-items:center;margin-top:6px">
         <a id="fallback-link" class="btn" href="#" target="_blank" rel="noopener noreferrer">Abrir directo en el navegador</a>
+        <button type="button" id="change-url-btn" class="btn btn-ghost">Cambiar URL vinculada</button>
       </div>
 
       <div id="setup-box" class="setup-card" style="display:none">
         <div style="font-size:15px;font-weight:700;color:#d4a22a">Vincular Web App de Apps Script</div>
         <div style="font-size:12px;color:#cbd5e1;line-height:1.45">
-          Peg&aacute; tu URL de despliegue de Google Apps Script (<code>https://script.google.com/macros/s/.../exec</code>) o reemplaz&aacute; <code>DEFAULT_APP_URL</code> en <code>pwa/index.html</code>.
+          Peg&aacute; tu URL de despliegue privado de Google Apps Script (<code>https://script.google.com/macros/s/.../exec</code>). Se guarda solo en tu navegador.
         </div>
         <input id="setup-url-input" class="setup-input" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
         <div id="setup-err" class="setup-err" style="display:none"></div>
@@ -221,8 +222,8 @@
 
   <script>
     (function() {
-      // Reemplazá este valor con tu URL /exec de Google Apps Script antes de publicar en GitHub Pages:
-      var DEFAULT_APP_URL = 'https://script.google.com/macros/s/AKfycbxYaA78Z90ADY7DRil3ZV27Z32INYVlj8AFtpArAmhJsDRT3i0Q5OdWayMSt5yhrdf1Rg/exec';
+      // Nunca hardcodear una URL /exec real en repositorios públicos; vincular desde la pantalla inicial o ?exec=
+      var DEFAULT_APP_URL = '';
       var STORAGE_KEY = 'control_caja_pwa_exec_url_v1';
 
       var frame = document.getElementById('gas-frame');
@@ -231,6 +232,7 @@
       var spinnerEl = document.getElementById('loader-spinner');
       var fallbackBox = document.getElementById('fallback-box');
       var fallbackLink = document.getElementById('fallback-link');
+      var changeUrlBtn = document.getElementById('change-url-btn');
       var setupBox = document.getElementById('setup-box');
       var setupInput = document.getElementById('setup-url-input');
       var setupErr = document.getElementById('setup-err');
@@ -250,6 +252,9 @@
           var fromParam = params.get('exec') || params.get('gas');
           if (isValidExecUrl(fromParam)) {
             localStorage.setItem(STORAGE_KEY, fromParam.trim());
+            if (window.history && window.history.replaceState) {
+              window.history.replaceState({}, '', window.location.pathname);
+            }
             return fromParam.trim();
           }
         } catch (e) {}
@@ -302,6 +307,17 @@
         try { localStorage.setItem(STORAGE_KEY, val); } catch (e) {}
         mountApp(val);
       });
+
+      if (changeUrlBtn) {
+        changeUrlBtn.addEventListener('click', function() {
+          try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+          frame.src = 'about:blank';
+          setupInput.value = '';
+          setupErr.style.display = 'none';
+          loader.className = 'loader';
+          showSetup();
+        });
+      }
 
       window.addEventListener('beforeinstallprompt', function(ev) {
         ev.preventDefault();
